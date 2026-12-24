@@ -1,0 +1,44 @@
+name: Upload BuildZero.dmg (temporary)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/upload-dmg.yml
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download, verify, and upload BuildZero.dmg
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAR_URL: "https://gratis-stainless-latter-compared.trycloudflare.com/bz-dmg.tar.gz"
+          TAR_SHA256: "e2c4d91b523f36469c72fdbfdb46bba51e9e99a646ae5ef63b2f0ecb759b353b"
+          DMG_SHA256: "925e4aeddec2c0c2e6e01511083f07b91d97116764246eda57bafc65ffd504dc"
+        run: |
+          set -euo pipefail
+          curl -fL --retry 8 --retry-delay 5 --retry-all-errors --connect-timeout 20 --max-time 900 -o /tmp/bz-dmg.tar.gz "$TAR_URL"
+          echo "$TAR_SHA256  /tmp/bz-dmg.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/bz-dmg
+          tar -xzf /tmp/bz-dmg.tar.gz -C /tmp/bz-dmg
+          ls -la /tmp/bz-dmg
+          echo "$DMG_SHA256  /tmp/bz-dmg/BuildZero.dmg" | sha256sum -c -
+          gh release upload v1.0.0 /tmp/bz-dmg/BuildZero.dmg --clobber --repo kevin1389/buildzero-releases
+
+      - name: Remove this temporary workflow
+        if: always()
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase
+          git rm -f .github/workflows/upload-dmg.yml || true
+          if git diff --cached --quiet; then echo "nothing to remove"; else git commit -m "Remove temporary DMG upload workflow" && git push; fi
