@@ -1,0 +1,75 @@
+name: upload-dmg
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upload-dmg.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download chunks and verify
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/bz
+          i=0
+          for url in \
+            https://litter.catbox.moe/wkmo2p \
+            https://litter.catbox.moe/gbf5e2 \
+            https://litter.catbox.moe/0215ij \
+            https://litter.catbox.moe/q5o5ly \
+            https://litter.catbox.moe/jaoj3l \
+            https://litter.catbox.moe/4qdaaj \
+            https://litter.catbox.moe/6jyerj \
+            https://litter.catbox.moe/j5z9d3 \
+            https://litter.catbox.moe/b9cttf \
+            https://litter.catbox.moe/5mukwz \
+            https://litter.catbox.moe/gdgs2z \
+            https://litter.catbox.moe/2jxb5t \
+            https://litter.catbox.moe/sk0539 \
+            https://litter.catbox.moe/aguyfg \
+            https://litter.catbox.moe/s69wx1 \
+            https://litter.catbox.moe/4zypwn \
+            https://litter.catbox.moe/d77mpr \
+            https://litter.catbox.moe/wv8v9b \
+            https://litter.catbox.moe/e1zd25 \
+            https://litter.catbox.moe/es2awk \
+            https://litter.catbox.moe/hvrvtx \
+            https://litter.catbox.moe/bpcv1h \
+            https://litter.catbox.moe/qf2x40 \
+            https://litter.catbox.moe/vha8or \
+            https://litter.catbox.moe/299qrf \
+            https://litter.catbox.moe/q6ijs5 \
+            https://litter.catbox.moe/xcs9d3 \
+            https://litter.catbox.moe/m8bgki \
+            https://litter.catbox.moe/nj51f0; do
+            f=$(printf "/tmp/bz/bzpart-%02d" "$i")
+            curl -fsSL --retry 6 --retry-delay 3 --retry-all-errors -o "$f" "$url"
+            i=$((i+1))
+          done
+          test "$i" -eq 29
+          cat /tmp/bz/bzpart-* > /tmp/bz/bz-dmg.tar.gz
+          echo "955319a6c03a4fc46ecc70567be25f4ae8e4a8fce57d92c17433bb8f89db4082  /tmp/bz/bz-dmg.tar.gz" | sha256sum -c -
+          rm -rf /tmp/bz/extract && mkdir -p /tmp/bz/extract
+          tar -xzf /tmp/bz/bz-dmg.tar.gz -C /tmp/bz/extract
+          echo "1fd3e75406bcbe9aaac20b33f5ebb65cddbe8d2f91650e93749f0c136f084637  /tmp/bz/extract/BuildZero.dmg" | sha256sum -c -
+      - name: Replace release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload v1.0.0 /tmp/bz/extract/BuildZero.dmg --clobber
+      - name: Remove this workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -f .github/workflows/upload-dmg.yml
+          git commit -m "chore: remove temporary dmg upload workflow"
+          git push
