@@ -1,5 +1,6 @@
 name: bz-temp-upload
 on:
+  push:
   workflow_dispatch:
 
 permissions:
