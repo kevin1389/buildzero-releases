@@ -1,7 +1,7 @@
 {
-  "badge": "SPONSOR",
-  "title": "Deploy your BuildZero projects free",
-  "tagline": "Fast global edge hosting & custom domains for apps built with BuildZero →",
+  "badge": "LIVE TEST",
+  "title": "Live feed update works",
+  "tagline": "This text comes from sponsor.json on GitHub →",
   "url": "https://vercel.com",
   "advertiseUrl": "https://github.com"
 }
