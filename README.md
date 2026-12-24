@@ -1,98 +1,116 @@
 # BuildZero (macOS)
 
-BuildZero is a small Electron shell that embeds **Orlon Code** (`https://code.orlon.org/`) and adds an invisible local bridge to your Mac.
+BuildZero is a small Electron shell that embeds **Orlon Code** (`https://code.orlon.org/`) and adds a silent local bridge to your Mac. One universal build runs on Apple Silicon (arm64, M1–M4) and Intel (x64) MacBooks.
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│  BuildZero  [● Local | Cloud]                        │ 36px drag bar
+│  BuildZero  (● Local ▾)                              │ 36px drag bar
 ├──────────────────────────────────────────────────────┤
-│                                                      │
 │                https://code.orlon.org/               │ WebContentsView
-│                                                      │
 ├──────────────────────────────────────────────────────┤
 │  SPONSOR  Deploy your BuildZero projects free …      │ 32px sponsor bar
 └──────────────────────────────────────────────────────┘
 ```
 
+## Download and install (v1.0.0)
+
+- **BuildZero.dmg** — universal macOS build (Apple Silicon arm64 + Intel x64), 225,213,560 bytes (~225 MB)
+- **SHA-256:** `90bf1122041323da0749577bb3f9b776d740b485c2563a3ccd9aa13ecc6b47b6`
+- **Download:** <https://github.com/kevin1389/buildzero-releases/releases/download/v1.0.0/BuildZero.dmg>
+
+One-line Terminal installer (downloads the DMG, verifies SHA-256, mounts it, copies `BuildZero.app` to `/Applications`, cleans up the mount and temporary DMG, clears quarantine with `xattr -cr`, and opens the app):
+
+```bash
+curl -fsSL https://buildzero.cc.cd/install.sh | bash
+```
+
+Or install by dragging **BuildZero.app** to `/Applications` from the DMG. Because the app is ad-hoc signed, clear the quarantine flag once after downloading:
+
+```bash
+xattr -cr /Applications/BuildZero.app
+```
+
 ## What is in the app
 
-- `main.js` — top drag bar window (`hiddenInset`), embedded `WebContentsView` (`partition: 'persist:buildzero'`), clean macOS Chrome User-Agent, native Google/GitHub sign-in popups, live sponsor feed, and the IPC boundary for the local bridge. No folder picker dialogs.
-- `preload.js` — exposes `window.buildzeroBridge` to `code.orlon.org` only, and injects the page bridge into Orlon's main world:
-  - rebrands "Orlon Code" / "Orlon" UI text to "BuildZero"
-  - intercepts Enter / Send before submission and enriches the prompt with local files (Local mode only)
-  - hides the `[BuildZero local bridge]` … `END` request block and shows only a small badge (`● Local Mac + Roblox Studio MCP`) plus your real message
-  - hides automatic `[BuildZero local bridge] MCP results … END` bubbles completely so raw JSON never shows on screen, and strips echoed bridge blocks from replies
-  - stops tool calls on one-line connection checks, skips repeated MCP calls with the same result, and compacts/truncates injected MCP results
-  - watches completed AI replies with a `MutationObserver`
-  - shows the tiny `"Updated N files"` toast
-- `bridge.js` — pure Node (no Electron imports) and unit-testable:
-  - creates `~/BuildZeroProjects` silently on launch; there is no folder picker and nothing waits for folder selection
-  - keeps a persistent Local / Cloud mode (Local is the default). Cloud mode sends your plain message only: no file context, no MCP, no auto-writes
-  - detects Mac paths in your message (`/Users/...`, `~/...`, `Desktop`, `Documents`, `Downloads`, `Projects/...` home-relative paths), or uses the last active project folder, or `~/BuildZeroProjects` for a new project
-  - reads text/code files up to **100 KB** total inside your home folder, `/tmp` and `/Volumes` (ignores `node_modules`, `.git`, `dist`, `.next`, skips binaries, secrets and lockfiles; blocks `~/Library`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.Trash`)
-  - writes `// filepath:` code blocks anywhere normal inside your home folder (`~/file`, `/Users/you/file`, `Desktop/...`, or project-relative paths); blocks protected folders, `.git/hooks`, `.git/config` and symlink escapes; max 2 MB per file
-  - auto-detects `/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP` and `uvx mcp-for-blender` (needs `uvx` + `/Applications/Blender.app`), runs them over stdio MCP, and executes `// mcp-call` blocks. Prompts get one compact line per tool (`name(args): summary`) plus a direct note that the Mac MCP servers are already connected — no raw JSON schema walls
-  - plain connect requests (`connect to StudioMCP`, `is Blender MCP connected?`) run one status check and return one short line such as `Connected to Roblox Studio MCP (Anime Battleground)`
-  - MCP tool results are capped and compacted (max 6 content items, 4.8 KB of text, ~6.5 KB of JSON per tool result) before they go back to the chat
-- `index.html`, `renderer.js`, `styles.css` — the 36px top bar (BuildZero + persistent Local / Cloud toggle) and 32px sponsor bar.
+- `main.js` — top drag bar window (`hiddenInset`), embedded `WebContentsView` (`partition: 'persist:buildzero'`), clean macOS Chrome User-Agent, native Google/GitHub sign-in popups, live sponsor feed, and the IPC boundary for the local bridge. No folder picker dialogs. Local bridge data lives in `~/.buildzero/` on this Mac.
+- `preload.js` — exposes `window.buildzeroBridge` to `code.orlon.org` only, and injects a silent network bridge into the page's main world:
+  - reads outgoing prompt requests (direct `fetch`/XHR and Orlon's `/engine/worker.js` worker route) and adds hidden local file/MCP context to `text` before the request is processed
+  - never touches the composer, sent message bubbles, scroll position, or focus; no badges, toasts, editor swaps, or automatic second messages
+  - cleans hidden bridge blocks from session responses and event streams so history stays clean
+  - hides raw `// mcp-call` and `read-file` blocks with CSS only
+  - watches completed AI replies passively: `// filepath:` blocks are written silently, `// read-file:` blocks are read from the Mac silently, and `// mcp-call` blocks run silently in the background; results are queued for the next Local prompt
+- `bridge.js` — pure Node and unit-testable:
+  - creates `~/BuildZeroProjects` silently on launch; no folder picker
+  - **full Mac file access:** reads and writes text/code files across normal Mac user paths: `/Users/...`, `~/`, `Desktop`, `Documents`, `Downloads`, `Projects`, `~/Library`, hidden folders, `/tmp`, `/Volumes`, and project folders. Core system folders stay blocked: `/System`, `/Library/Apple`, `/bin`, `/sbin`, `/usr`, `/dev`, `/etc`, `/private/etc` (and symlinks into them)
+  - writes `// filepath:` blocks with relative paths (inside the current project), home-relative paths, `~/...`, or absolute paths; max 2 MB per file; folders are created automatically
+  - reads files mentioned in the user's message and handles `// read-file: <path>` blocks from replies; up to 24 KB per requested file and 60 KB queued for the next prompt
+  - the Local prompt header tells the model not to use bash/terminal to test `/Users/...` or `~/...` in its Linux container, and that BuildZero writes `// filepath: <path>` blocks to the real Mac disk after the reply
+  - **generic stdio MCP manager:** JSON-RPC over stdio for any local MCP server (initialize, tools/list, tools/call), newline or Content-Length framing, persistent child process. Discovers servers from `/Applications` and `~/Applications` apps with `mcp` in the name, Claude Desktop/Code, Cursor, Windsurf, `~/.config/mcp/servers.json`, `~/.buildzero/mcp-servers.json`, `BUILDZERO_MCP_SERVERS`, commands and paths mentioned in chat, and the npx/uvx catalog (`filesystem`, `git`, `fetch`, `time`, `memory`, `sequential thinking`, `everything`, `playwright`, `chrome devtools`). JSON configs are re-read on each prompt
+  - `// mcp-call` blocks run silently; tool results are capped and compacted (max 6 content items, 4.8 KB of text, ~6.5 KB of JSON) and added to the next Local prompt
+  - **local persistence in `~/.buildzero/`** (override with `BUILDZERO_DATA_DIR`): `state.json` (mode `0600`) stores Local/Cloud mode (default Local), saved MCP configs, active server, active session, last project, history, and queued MCP/read results. Older `bridge-state.json` data is moved to `state.json`
+- `index.html`, `renderer.js`, `styles.css` — the 36px top bar (BuildZero + persistent Local / Cloud dropdown pill; default Local) and 32px sponsor bar. Clicking the pill opens a native menu; the choice is saved in `~/.buildzero/state.json`.
 - `assets/logo.png`, `build/icon.icns` — app icons.
-- `build/afterPack.js` — ad-hoc signing (`codesign --force --deep --sign -`) before the DMG is built.
+- `build/afterPack.js` — ad-hoc signing (`codesign --force --deep --sign -`) of the final app before the DMG is built; temporary universal architecture slices are skipped so the universal merge succeeds.
 
-## How the invisible bridge works
+## How the silent bridge works
 
-1. Local mode is the default. `~/BuildZeroProjects` is created silently on launch and used for new projects; your last active project is remembered. In **Cloud** mode nothing is injected, written, or run locally.
-2. You type a message in the chat, e.g. *"Fix the layout in ~/Desktop/site"* or *"Add a jump script to Roblox Studio"*.
-3. Enter / Send is intercepted **before** Orlon submits. `bridge.js` reads the project folder and appends a hidden block after your message:
-   - the workspace/project folder path
-   - current files as `// filepath: /abs/path` code blocks
-   - local tool rules: reply with `// filepath: relative/path` blocks for local file edits and `// mcp-call` JSON blocks for MCP tools; do not check the built-in MCP list or claim it is not connected
-   - when Roblox Studio or Blender is mentioned: a compact one-line-per-tool summary of the live MCP tools (no raw JSON schemas)
-4. The enriched prompt is submitted through Orlon itself, so sign-in and streaming stay native. In the chat bubble, BuildZero hides the hidden block and shows only a small badge (`● Local Mac + Roblox Studio MCP`) and your real message.
-5. When an AI reply finishes, every `// filepath:` block is written straight to disk and a small toast shows `Updated 2 files`.
-6. Every `// mcp-call` block (for example `{"server":"roblox","tool":"get_studio_state","arguments":{}}`) is run against the background MCP server. The compact result is posted back into the chat automatically so the AI can continue; the automatic result bubble is hidden, and an identical call with an identical result is not injected again. Repeated tool rounds are capped so loops stop.
-7. If you only ask to connect to a server, for example *"connect to StudioMCP"*, BuildZero runs the status check once and tells Orlon to answer with one short line (`Connected to Roblox Studio MCP (Anime Battleground)`). It does not run further `// mcp-call` blocks in that turn.
-
-If a dialog (for example Orlon's model picker) blocks the composer when an enriched prompt or MCP result is sent, BuildZero completes the dialog if it is a simple confirm, or keeps the enriched draft in place and sends it as soon as the dialog closes.
+1. Local mode is the default. `~/BuildZeroProjects` is created silently on launch; your last active project is remembered in `~/.buildzero/`. In **Cloud** mode nothing is added, written, or run locally.
+2. Right before an outgoing Orlon prompt request (page network or engine worker) reaches the server, the page bridge asks `bridge.js` (over IPC) for local context and replaces only `body.text`. Only Orlon hosts and local servers are rewritten.
+3. Local context includes the workspace path, current files as `// filepath: /abs/path` blocks, the explicit Mac read/write header (`// filepath:` writes and `// read-file:` requests), MCP tool rules, compact tool summaries, and results from MCP calls and `// read-file:` requests made in the previous turn.
+4. The chat UI keeps showing the text you typed. It gets no DOM edits, no badge, and no toast. Session history responses are cleaned before the UI reads them.
+5. When an AI reply finishes, every `// filepath:` block is written straight to disk silently (no toast), and every `// read-file: <path>` request is read from the Mac and added to hidden context on your next message.
+6. Every `// mcp-call` block runs silently against the matching background MCP server. The result is stored locally and added to hidden context on your next message. BuildZero never sends a second automatic message and never stops Orlon's turn.
+7. Plain connect requests such as `connect to filesystem MCP` run one status check and put the short result in the hidden context.
 
 ### MCP block format
 
 ````
 ```mcp-call
-{"server":"roblox","tool":"execute_luau","arguments":{"code":"print('hi')"}}
+{"server":"alpha","tool":"echo","arguments":{"message":"hi"}}
 ```
 ````
 
-`server` is `"roblox"` or `"blender"` (aliases like `"studio"` are accepted). `arguments` is the tool's input object.
+`server` is optional. With `server`, use any server id or display name from your configs, `/Applications`, the catalog, or a path/name mentioned in chat. `arguments` is the tool's input object.
 
-## Requirements for MCP
+### Custom stdio MCP config
 
-- **Roblox Studio**: `/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP` exists and the Studio MCP option is enabled in Roblox Studio.
-- **Blender**: `uvx` (`~/.local/bin/uvx`, `/opt/homebrew/bin/uvx` or on `PATH`) and `/Applications/Blender.app` exist, with the Blender MCP add-on running (default port `9876`).
+Put this in `~/.buildzero/mcp-servers.json` (or in any Claude/Cursor MCP config file):
 
-Both servers start silently in the background when Local mode is on (and stop in Cloud mode). If one is missing, the prompt tells the AI it is not available instead of failing silently.
+```json
+{
+  "mcpServers": {
+    "my-server": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-everything"],
+      "env": { "MY_TOKEN": "${MY_TOKEN}" },
+      "cwd": "~/Projects/my-server"
+    }
+  }
+}
+```
+
+## Privacy and limits
+
+- File reads and writes work across normal Mac paths. Core system folders are blocked: `/System`, `/Library/Apple`, `/bin`, `/sbin`, `/usr`, `/dev`, `/etc`, `/private/etc` (and symlinks into them).
+- Binary files are skipped when reading; up to 40 files and 100 KB of file text per prompt; up to 2 MB per written file.
+- MCP tool results are capped at 6 content items, 4.8 KB of text and ~6.5 KB of JSON per call.
+- Session data (including Google/GitHub sign-in) is stored in the `persist:buildzero` partition.
+- MCP configs, active server/session state, and project/file history are stored only on this Mac in `~/.buildzero/`. Local / Cloud mode is saved in `~/.buildzero/state.json`. The default workspace `~/BuildZeroProjects` is created on launch.
 
 ## Build
 
 ```bash
 npm install
 npm run dist
-# -> dist/BuildZero.dmg (ad-hoc signed by afterPack)
+# -> dist/BuildZero.dmg (universal arm64 + x64, ad-hoc signed by afterPack)
 ```
 
-Install by dragging **BuildZero.app** to `/Applications`. Because the app is ad-hoc signed, clear the quarantine flag once after downloading:
+`build.mac.target` builds `dmg` with `"arch": ["universal"]`. The `afterPack` hook skips the temporary per-architecture copies and signs the final merged universal app.
 
-```bash
-xattr -cr /Applications/BuildZero.app
-```
+## Links
 
-Downloads: <https://github.com/kevin1389/buildzero-releases/releases/download/v1.0.0/BuildZero.dmg>
-
-## Privacy and limits
-
-- File reads stay inside your home folder, `/tmp` and `/Volumes`, excluding `~/Library`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube` and `~/.Trash` (case-insensitive, symlink escapes blocked).
-- `.env*`, private keys, `*.pem`, `*.p12`, `id_rsa*` and lockfiles are never read.
-- Writes are limited to your home folder, excluding `~/Library`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.Trash`, `.git/hooks`, `.git/config` and symlink escapes.
-- Up to 40 files and 100 KB of file text per prompt; up to 2 MB per written file.
-- MCP tool results are capped at 6 content items, 4.8 KB of text and ~6.5 KB of JSON per call before injection.
-- Session data (including Google/GitHub sign-in) is stored in the `persist:buildzero` partition.
-- The Local / Cloud mode is saved in `bridge-state.json` inside the app data folder. The default workspace `~/BuildZeroProjects` is created on launch.
+- Landing page: https://buildzero.cc.cd
+- Install Guide: https://buildzero.cc.cd/#install
+- Installer script: https://buildzero.cc.cd/install.sh
+- Sponsor page: https://buildzero.cc.cd/#sponsor
+- Edit sponsor.json: https://github.com/kevin1389/buildzero-releases/edit/main/sponsor.json
