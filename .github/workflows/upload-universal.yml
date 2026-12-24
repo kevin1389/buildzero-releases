@@ -1,0 +1,36 @@
+name: Upload universal BuildZero.dmg
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Public DMG URL'
+        required: true
+      sha256:
+        description: 'Expected SHA-256'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download and verify DMG
+        env:
+          DMG_URL: ${{ inputs.url }}
+          DMG_SHA256: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 8 --retry-delay 3 --retry-all-errors -o BuildZero.dmg "$DMG_URL"
+          echo "$DMG_SHA256  BuildZero.dmg" | sha256sum -c -
+          stat -c '%s %n' BuildZero.dmg
+      - name: Replace v1.0.0 BuildZero.dmg asset
+        run: |
+          set -euo pipefail
+          gh release upload v1.0.0 BuildZero.dmg --clobber
+          gh release view v1.0.0 --json assets --jq '.assets[] | [.name, .size, .digest] | @tsv'
