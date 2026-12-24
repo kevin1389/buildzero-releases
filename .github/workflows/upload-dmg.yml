@@ -1,0 +1,54 @@
+name: Upload BuildZero.dmg (temporary)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/upload-dmg.yml
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download, verify, and upload BuildZero.dmg
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_URL: "https://gratis-stainless-latter-compared.trycloudflare.com"
+          TAR_SHA256: "e2c4d91b523f36469c72fdbfdb46bba51e9e99a646ae5ef63b2f0ecb759b353b"
+          DMG_SHA256: "925e4aeddec2c0c2e6e01511083f07b91d97116764246eda57bafc65ffd504dc"
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/bz-dl && mkdir -p /tmp/bz-dl /tmp/bz-dmg
+          for i in 00 01 02 03 04 05 06 07 08 09 10 11; do
+            echo "Downloading chunk-$i"
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if curl -fL --connect-timeout 20 --max-time 240 -o "/tmp/bz-dl/bzpart-$i" "$BASE_URL/bzpart-$i"; then ok=1; break; fi
+              echo "chunk-$i attempt $attempt failed; retrying"
+              sleep 4
+            done
+            if [ "$ok" != "1" ]; then echo "chunk-$i failed"; exit 1; fi
+          done
+          cat /tmp/bz-dl/bzpart-* > /tmp/bz-dl/bz-dmg.tar.gz
+          echo "$TAR_SHA256  /tmp/bz-dl/bz-dmg.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/bz-dl/bz-dmg.tar.gz -C /tmp/bz-dmg
+          ls -la /tmp/bz-dmg
+          echo "$DMG_SHA256  /tmp/bz-dmg/BuildZero.dmg" | sha256sum -c -
+          gh release upload v1.0.0 /tmp/bz-dmg/BuildZero.dmg --clobber --repo kevin1389/buildzero-releases
+
+      - name: Remove this temporary workflow
+        if: always()
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase
+          git rm -f .github/workflows/upload-dmg.yml || true
+          if git diff --cached --quiet; then echo "nothing to remove"; else git commit -m "Remove temporary DMG upload workflow" && git push; fi
