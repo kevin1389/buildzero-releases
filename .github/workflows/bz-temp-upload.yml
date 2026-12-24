@@ -1,0 +1,67 @@
+name: bz-temp-upload
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download chunks
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/bz
+          cd /tmp/bz
+          curl -fsSL --retry 3 --retry-delay 2 -o part-00 https://litter.catbox.moe/6w00lm
+          curl -fsSL --retry 3 --retry-delay 2 -o part-01 https://litter.catbox.moe/qoeix6
+          curl -fsSL --retry 3 --retry-delay 2 -o part-02 https://litter.catbox.moe/h29rpk
+          curl -fsSL --retry 3 --retry-delay 2 -o part-03 https://litter.catbox.moe/63v751
+          curl -fsSL --retry 3 --retry-delay 2 -o part-04 https://litter.catbox.moe/80wopj
+          curl -fsSL --retry 3 --retry-delay 2 -o part-05 https://litter.catbox.moe/2ziz1c
+          curl -fsSL --retry 3 --retry-delay 2 -o part-06 https://litter.catbox.moe/34aw0y
+          curl -fsSL --retry 3 --retry-delay 2 -o part-07 https://litter.catbox.moe/3sn8pw
+          curl -fsSL --retry 3 --retry-delay 2 -o part-08 https://litter.catbox.moe/16cn5b
+          curl -fsSL --retry 3 --retry-delay 2 -o part-09 https://litter.catbox.moe/22yzeg
+          curl -fsSL --retry 3 --retry-delay 2 -o part-10 https://litter.catbox.moe/c8c5pv
+          curl -fsSL --retry 3 --retry-delay 2 -o part-11 https://litter.catbox.moe/gigvr9
+          curl -fsSL --retry 3 --retry-delay 2 -o part-12 https://litter.catbox.moe/2zsaxq
+          curl -fsSL --retry 3 --retry-delay 2 -o part-13 https://litter.catbox.moe/f47np0
+          curl -fsSL --retry 3 --retry-delay 2 -o part-14 https://litter.catbox.moe/eb8ezp
+          curl -fsSL --retry 3 --retry-delay 2 -o part-15 https://litter.catbox.moe/6147yr
+          curl -fsSL --retry 3 --retry-delay 2 -o part-16 https://litter.catbox.moe/fyrro2
+          curl -fsSL --retry 3 --retry-delay 2 -o part-17 https://litter.catbox.moe/h0udnl
+          curl -fsSL --retry 3 --retry-delay 2 -o part-18 https://litter.catbox.moe/i89lo7
+          curl -fsSL --retry 3 --retry-delay 2 -o part-19 https://litter.catbox.moe/7tfdur
+          curl -fsSL --retry 3 --retry-delay 2 -o part-20 https://litter.catbox.moe/4o9bc2
+          curl -fsSL --retry 3 --retry-delay 2 -o part-21 https://litter.catbox.moe/sr6ukm
+          curl -fsSL --retry 3 --retry-delay 2 -o part-22 https://litter.catbox.moe/xwt0az
+          curl -fsSL --retry 3 --retry-delay 2 -o part-23 https://litter.catbox.moe/tquoa1
+          curl -fsSL --retry 3 --retry-delay 2 -o part-24 https://litter.catbox.moe/wncb3c
+          curl -fsSL --retry 3 --retry-delay 2 -o part-25 https://litter.catbox.moe/ewfzny
+          curl -fsSL --retry 3 --retry-delay 2 -o part-26 https://litter.catbox.moe/sdc40w
+          curl -fsSL --retry 3 --retry-delay 2 -o part-27 https://litter.catbox.moe/ccd4xw
+          curl -fsSL --retry 3 --retry-delay 2 -o part-28 https://litter.catbox.moe/oxs98g
+      - name: Reassemble and verify
+        run: |
+          set -euo pipefail
+          cd /tmp/bz
+          cat part-* > BuildZero.dmg.tar.gz
+          tar -xzf BuildZero.dmg.tar.gz
+          printf '%s  BuildZero.dmg\n' 7d30dc7b8b244ae18287cfee5bdd682830a441d80986bf42a539b5ea6c8868c1 | sha256sum -c -
+          ls -l BuildZero.dmg
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload v1.0.0 /tmp/bz/BuildZero.dmg --clobber --repo kevin1389/buildzero-releases
+      - name: Delete temp workflow
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHA=$(gh api repos/kevin1389/buildzero-releases/contents/.github/workflows/bz-temp-upload.yml --jq .sha)
+          gh api -X DELETE repos/kevin1389/buildzero-releases/contents/.github/workflows/bz-temp-upload.yml -f message=chore-remove-temp-upload-workflow -f sha=$SHA
