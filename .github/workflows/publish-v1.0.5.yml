@@ -1,0 +1,226 @@
+name: Publish BuildZero v1.0.5 installers
+
+# Manual trigger only. Builds the v1.0.5 installers from the pinned
+# kevin1389/buildzero source commit with a read-only deploy key, then replaces
+# every asset on the v1.0.5 release in this repository with fresh checksums.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS universal (dmg + zip)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kevin1389/buildzero
+          ref: f962ef7a4a5a1b73882144b81c87a6c7c0c99a82
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run dist:mac
+      - run: ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BuildZero-macOS
+          if-no-files-found: error
+          path: |
+            dist/BuildZero.dmg
+            dist/BuildZero-*-universal-mac.zip
+            dist/latest-mac.yml
+            dist/*.blockmap
+
+  windows:
+    name: Windows NSIS installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kevin1389/buildzero
+          ref: f962ef7a4a5a1b73882144b81c87a6c7c0c99a82
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Windows Local mode check (drive paths and /projects commands)
+        run: node scripts/win-local-check.js
+      - name: Build Windows installer
+        shell: bash
+        run: |
+          npm run dist:win > dist-win.log 2>&1 || { tail -100 dist-win.log; exit 1; }
+          tail -8 dist-win.log
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BuildZero-Windows
+          if-no-files-found: error
+          path: |
+            dist/BuildZero-Setup-*.exe
+            dist/BuildZero-Setup-*.exe.blockmap
+            dist/latest.yml
+
+  linux:
+    name: Linux AppImage + deb
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kevin1389/buildzero
+          ref: f962ef7a4a5a1b73882144b81c87a6c7c0c99a82
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Build AppImage and deb
+        run: |
+          npm run dist:linux > /tmp/bz-linux-build.log 2>&1 || { tail -80 /tmp/bz-linux-build.log; exit 1; }
+          tail -8 /tmp/bz-linux-build.log
+          ls -la dist
+      - name: Smoke test Linux launch (AppImage + deb)
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          pick() { for c in "$@"; do if apt-cache show "$c" >/dev/null 2>&1; then echo "$c"; return; fi; done; }
+          PKGS="xvfb libnss3 libgbm1 libxss1 libxtst6 xdg-utils libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2"
+          for group in "libgtk-3-0t64 libgtk-3-0" "libasound2t64 libasound2" "libnotify4t64 libnotify4" "libatspi2.0-0t64 libatspi2.0-0" "libsecret-1-0t64 libsecret-1-0" "libatk-bridge2.0-0t64 libatk-bridge2.0-0" "libatk1.0-0t64 libatk1.0-0" "libcups2t64 libcups2"; do
+            pkg=$(pick $group)
+            if [ -n "$pkg" ]; then PKGS="$PKGS $pkg"; fi
+          done
+          echo "Installing: $PKGS"
+          sudo apt-get -qq install -y $PKGS > /tmp/bz-apt.log 2>&1 || { tail -40 /tmp/bz-apt.log; exit 1; }
+          APPIMAGE=$(ls dist/BuildZero-*.AppImage | head -n 1)
+          DEB=$(ls dist/BuildZero-*.deb | head -n 1)
+          test -f "$APPIMAGE"
+          test -x "$APPIMAGE"
+          test -f "$DEB"
+          echo "AppImage: $APPIMAGE"
+          echo "deb: $DEB"
+          # Keep one virtual display alive so the automatic sandbox relaunch
+          # in main.js also has a display.
+          Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          export DISPLAY=:99
+          # 1. AppImage: extract (no FUSE needed), then launch with no flags.
+          "$APPIMAGE" --appimage-extract >/dev/null
+          test -x squashfs-root/AppRun
+          USER_DIR="$RUNNER_TEMP/bz-appimage-user"
+          DATA_DIR="$RUNNER_TEMP/bz-appimage-data"
+          BUILDZERO_TEST_HIDDEN=1 BUILDZERO_USER_DATA="$USER_DIR" BUILDZERO_DATA_DIR="$DATA_DIR" \
+            ./squashfs-root/AppRun --remote-debugging-port=9222 > "$RUNNER_TEMP/appimage.out" 2>&1 &
+          READY=0
+          for i in $(seq 1 40); do
+            sleep 1
+            if [ -f "$USER_DIR/buildzero.log" ] && curl -sf http://127.0.0.1:9222/json/list > "$RUNNER_TEMP/appimage-cdp.json" 2>/dev/null; then
+              READY=1
+              break
+            fi
+          done
+          if [ "$READY" != "1" ] || ! pgrep -f 'squashfs-root/BuildZero' >/dev/null; then
+            echo "AppImage did not stay open on Linux"
+            cat "$RUNNER_TEMP/appimage.out" || true
+            cat "$USER_DIR/buildzero.log" || true
+            exit 1
+          fi
+          grep -q 'BuildZero .* starting on linux' "$USER_DIR/buildzero.log"
+          grep -q 'index.html' "$RUNNER_TEMP/appimage-cdp.json"
+          echo "AppImage launched cleanly"
+          cat "$USER_DIR/buildzero.log"
+          pkill -f 'squashfs-root/BuildZero' || true
+          # 2. deb: install normally, then launch the installed app with no flags.
+          DEB_ABS="$(realpath "$DEB")"
+          sudo apt-get install -y "$DEB_ABS"
+          test -x /opt/BuildZero/BuildZero
+          grep -q '^Exec=/opt/BuildZero/BuildZero' /usr/share/applications/BuildZero.desktop
+          stat -c '%a %n' /opt/BuildZero/chrome-sandbox
+          USER_DIR="$RUNNER_TEMP/bz-deb-user"
+          DATA_DIR="$RUNNER_TEMP/bz-deb-data"
+          BUILDZERO_TEST_HIDDEN=1 BUILDZERO_USER_DATA="$USER_DIR" BUILDZERO_DATA_DIR="$DATA_DIR" \
+            /opt/BuildZero/BuildZero --remote-debugging-port=9223 > "$RUNNER_TEMP/deb.out" 2>&1 &
+          READY=0
+          for i in $(seq 1 40); do
+            sleep 1
+            if [ -f "$USER_DIR/buildzero.log" ] && curl -sf http://127.0.0.1:9223/json/list > "$RUNNER_TEMP/deb-cdp.json" 2>/dev/null; then
+              READY=1
+              break
+            fi
+          done
+          if [ "$READY" != "1" ] || ! pgrep -f '/opt/BuildZero/BuildZero' >/dev/null; then
+            echo "deb app did not stay open on Linux"
+            cat "$RUNNER_TEMP/deb.out" || true
+            cat "$USER_DIR/buildzero.log" || true
+            exit 1
+          fi
+          grep -q 'BuildZero .* starting on linux' "$USER_DIR/buildzero.log"
+          grep -q 'index.html' "$RUNNER_TEMP/deb-cdp.json"
+          echo "deb app launched cleanly"
+          cat "$USER_DIR/buildzero.log"
+          pkill -f '/opt/BuildZero/BuildZero' || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BuildZero-Linux
+          if-no-files-found: error
+          path: |
+            dist/BuildZero-*.AppImage
+            dist/BuildZero-*.deb
+            dist/latest-linux.yml
+
+  upload-release:
+    name: Publish v1.0.5 installers to release
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Replace v1.0.5 release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p release
+          cp artifacts/BuildZero-macOS/BuildZero.dmg release/
+          cp artifacts/BuildZero-macOS/BuildZero-*-universal-mac.zip release/
+          cp artifacts/BuildZero-macOS/BuildZero.dmg.blockmap release/
+          cp artifacts/BuildZero-macOS/BuildZero-*-universal-mac.zip.blockmap release/
+          cp artifacts/BuildZero-macOS/latest-mac.yml release/
+          cp artifacts/BuildZero-Windows/BuildZero-Setup-*.exe release/
+          cp artifacts/BuildZero-Windows/BuildZero-Setup-*.exe.blockmap release/
+          cp artifacts/BuildZero-Windows/latest.yml release/
+          cp artifacts/BuildZero-Linux/BuildZero-*.AppImage release/
+          cp artifacts/BuildZero-Linux/BuildZero-*.deb release/
+          cp artifacts/BuildZero-Linux/latest-linux.yml release/
+          cd release
+          ls -la
+          sha256sum ./* | sort -k2 | tee SHA256SUMS.txt
+          echo '=== sizes ==='
+          stat -c '%n %s' ./* | sort
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v1.0.5" --jq '.assets[].name' > "$RUNNER_TEMP/existing-assets.txt" || true
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            gh release delete-asset v1.0.5 "$name" --repo "$GITHUB_REPOSITORY" --yes || true
+          done < "$RUNNER_TEMP/existing-assets.txt"
+          gh release upload v1.0.5 ./* --repo "$GITHUB_REPOSITORY" --clobber
+          echo '=== release assets ==='
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v1.0.5" --jq '.assets[] | "\(.name)|\(.size)|\(.digest // "")"' | sort
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BuildZero-checksums
+          if-no-files-found: error
+          path: release/SHA256SUMS.txt
